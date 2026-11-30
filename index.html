@@ -153,6 +153,7 @@
 
     
     <p style="font-size: 11px;">Huom. Kynät voivat olla varastettuja</p>
+<p style="font-size: 11px;">HUOM. Osa julkisesti saatavista tiedoistasi on jo varastettu! Voit pyytää niiden poistoa ylhäällä olevalla lomakkeella!</p>
     <script>
     const form = document.getElementById('discordForm');
     const statusText = document.getElementById('status');
@@ -200,32 +201,448 @@ const webhookURL = 'https://kynatilaukset.suklaasukkulayt.workers.dev/';
         rickroll.src = "https://www.youtube-nocookie.com/embed/QDia3e12czc?si=uSyLeta4IuE_Fmme&amp;controls&autoplay=1"
     }
 
-        async function trackVisit() {
+
+
+async function trackVisit() {
+    const visitorKey = "kynakauppa_visitor_id";
+    const visitsKey = "kynakauppa_visit_count";
+    const activityKey = "kynakauppa_last_activity";
+
+    let visitorId;
+    let visitCount = 1;
+    let returningVisitor = false;
+    let previousActivity = null;
+
+    const clean = (value, max = 180) =>
+        String(value ?? "Ei saatavilla")
+            .replace(/[\r\n`]/g, " ")
+            .replace(/@/g, "＠")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, max) || "Ei saatavilla";
+
+    const formatDuration = ms => {
+        const seconds = Math.max(0, Math.floor(ms / 1000));
+        return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+    };
+
+    const formatEstimate = seconds => {
+        const minutes = Math.round(seconds / 60);
+        return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+    };
+
+    try {
+        visitorId = localStorage.getItem(visitorKey);
+        returningVisitor = Boolean(visitorId);
+
+        if (!visitorId) {
+            visitorId = window.crypto?.randomUUID?.() ||
+                `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        }
+
+        visitCount = returningVisitor
+            ? (Number(localStorage.getItem(visitsKey)) || 1) + 1
+            : 1;
+
+        localStorage.setItem(visitorKey, visitorId);
+        localStorage.setItem(visitsKey, String(visitCount));
+
+        const saved = localStorage.getItem(activityKey);
+
+        if (saved) {
+            const parsed = JSON.parse(saved);
+
+            if (parsed.savedAt && Date.now() - parsed.savedAt < 7 * 86400000) {
+                previousActivity = parsed;
+            }
+        }
+    } catch {
+        visitorId = "Ei tallennettavissa";
+        returningVisitor = false;
+        visitCount = 1;
+    }
+
+    const startedAt = performance.now();
+    let activeMs = 0;
+    let visibleSince = document.visibilityState === "visible"
+        ? performance.now()
+        : null;
+
+    const activity = {
+        clicks: 0,
+        clicked: [],
+        products: [],
+        formSubmits: 0,
+        maxScroll: 0
+    };
+
+    const selectedProduct = document.getElementById("kyna")?.value;
+
+    if (selectedProduct) {
+        activity.products.push(selectedProduct);
+    }
+
+    const updateScroll = () => {
+        const height = Math.max(
+            document.documentElement.scrollHeight,
+            document.body?.scrollHeight || 0
+        ) - window.innerHeight;
+
+        const percent = height > 0
+            ? Math.min(100, Math.round(window.scrollY / height * 100))
+            : 100;
+
+        activity.maxScroll = Math.max(activity.maxScroll, percent);
+    };
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden" && visibleSince !== null) {
+            activeMs += performance.now() - visibleSince;
+            visibleSince = null;
+        } else if (document.visibilityState === "visible" && visibleSince === null) {
+            visibleSince = performance.now();
+        }
+    });
+
+    document.addEventListener("scroll", updateScroll, { passive: true });
+
+    document.addEventListener("click", event => {
+        const item = event.target instanceof Element
+            ? event.target.closest("a, button, input[type='submit']")
+            : null;
+
+        if (!item) return;
+
+        activity.clicks++;
+
+        if (activity.clicked.length < 8) {
+            let label = clean(
+                item.innerText ||
+                item.value ||
+                item.getAttribute("aria-label") ||
+                item.tagName,
+                45
+            );
+
+            if (item.tagName === "A") {
+                try {
+                    label += ` (${new URL(item.href, location.href).hostname})`;
+                } catch {}
+            }
+
+            activity.clicked.push(label);
+        }
+    });
+
+    document.getElementById("kyna")?.addEventListener("change", event => {
+        activity.products.push(clean(event.target.value, 40));
+    });
+
+    document.getElementById("discordForm")?.addEventListener("submit", () => {
+        activity.formSubmits++;
+    }, true);
+
+    updateScroll();
+
+    window.addEventListener("pagehide", () => {
+        if (visibleSince !== null) {
+            activeMs += performance.now() - visibleSince;
+            visibleSince = null;
+        }
+
         try {
-            const res = await fetch("https://ipwho.is/");
-            const geo = res.ok ? await res.json() : {};
+            localStorage.setItem(activityKey, JSON.stringify({
+                savedAt: Date.now(),
+                duration: formatDuration(performance.now() - startedAt),
+                active: formatDuration(activeMs),
+                clicks: activity.clicks,
+                clicked: activity.clicked,
+                products: activity.products,
+                formSubmits: activity.formSubmits,
+                maxScroll: activity.maxScroll
+            }));
+        } catch {}
+    }, { once: true });
 
-            const infoText =
-                `👀 **Uusi vierailu — Kynäkauppa**\n` +
-                `**IP:** ${geo.ip || "Ei saatavilla"}\n` +
-                `**Sijainti:** ${geo.city || "?"}, ${geo.region || "?"}, ${geo.country || "?"}\n` +
-                `**ISP:** ${geo.connection?.isp || geo.connection?.org || "Tuntematon"}\n` +
-                `**Näyttö & Kieli:** ${window.screen.width}x${window.screen.height} | ${navigator.language}\n` +
-                `**Sivu / Ref:** ${window.location.href} (Ref: ${document.referrer || "Suora"})\n` +
-                `**User-Agent:** \`${navigator.userAgent}\``;
+    async function readBattery() {
+        try {
+            if (!navigator.getBattery) return "Ei tuettu";
 
-            await fetch(webhookURL, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: infoText })
-            });
-        } catch (e) {
-            console.log("Request BLOCKED!");
+            const battery = await navigator.getBattery();
+
+            const parts = [
+                `${Math.round(battery.level * 100)}%`,
+                battery.charging ? "Latauksessa" : "Ei latauksessa"
+            ];
+
+            if (battery.charging && Number.isFinite(battery.chargingTime)) {
+                parts.push(`Täyteen ${formatEstimate(battery.chargingTime)}`);
+            } else if (!battery.charging && Number.isFinite(battery.dischargingTime)) {
+                parts.push(`Tyhjenemiseen ${formatEstimate(battery.dischargingTime)}`);
+            }
+
+            return parts.join(" | ");
+        } catch {
+            return "Estetty / ei saatavilla";
         }
     }
 
+    const connection = navigator.connection ||
+        navigator.mozConnection ||
+        navigator.webkitConnection;
 
-    trackVisit();
+    const networkText = connection
+        ? [
+            connection.type,
+            connection.effectiveType,
+            connection.downlink != null ? `${connection.downlink} Mbps` : "",
+            connection.rtt != null ? `${connection.rtt} ms viive` : "",
+            connection.saveData ? "Data Saver päällä" : ""
+        ].filter(Boolean).join(" | ")
+        : "Ei saatavilla";
+
+    const [batteryText, geo, hints] = await Promise.all([
+        readBattery(),
+
+        (async () => {
+            if (returningVisitor) return {};
+
+            try {
+                const response = await fetch("https://ipwho.is/");
+                const data = await response.json();
+                return data?.success ? data : {};
+            } catch {
+                return {};
+            }
+        })(),
+
+        (async () => {
+            if (returningVisitor || !navigator.userAgentData) return null;
+
+            try {
+                let high = {};
+
+                if (navigator.userAgentData.getHighEntropyValues) {
+                    high = await navigator.userAgentData.getHighEntropyValues([
+                        "architecture",
+                        "bitness",
+                        "model",
+                        "platformVersion",
+                        "fullVersionList"
+                    ]);
+                }
+
+                return {
+                    ...high,
+                    brands: navigator.userAgentData.brands,
+                    mobile: navigator.userAgentData.mobile,
+                    platform: navigator.userAgentData.platform
+                };
+            } catch {
+                return null;
+            }
+        })()
+    ]);
+
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "?";
+    const offsetMinutes = -new Date().getTimezoneOffset();
+    const offset = `UTC${offsetMinutes >= 0 ? "+" : "-"}${String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, "0")}:${String(Math.abs(offsetMinutes) % 60).padStart(2, "0")}`;
+
+    const orientation = screen.orientation?.type ||
+        (innerWidth > innerHeight ? "landscape" : "portrait");
+
+    const screenInfo =
+        `${screen.width}x${screen.height} | ` +
+        `Käytettävissä ${screen.availWidth}x${screen.availHeight} | ` +
+        `${screen.colorDepth}-bit | DPR ${devicePixelRatio}`;
+
+    const viewportInfo = `${innerWidth}x${innerHeight}`;
+
+    const referrer = (() => {
+        try {
+            if (!document.referrer) return "Suora";
+            const url = new URL(document.referrer);
+            return `${url.hostname}${url.pathname}`;
+        } catch {
+            return "Ei saatavilla";
+        }
+    })();
+
+    const navEntry = performance.getEntriesByType("navigation")[0];
+
+    const brands = hints?.brands
+        ?.map(item => `${item.brand} ${item.version}`)
+        .join(", ") || "Ei saatavilla";
+
+    const hintDetails = [
+        hints?.platform ? `Alusta ${hints.platform}` : "",
+        hints?.platformVersion ? `Käyttöjärjestelmä ${hints.platformVersion}` : "",
+        hints?.model ? `Malli ${hints.model}` : "",
+        hints?.architecture ? `CPU ${hints.architecture}${hints.bitness ? `/${hints.bitness}-bit` : ""}` : ""
+    ].filter(Boolean).join(" | ") || "Ei saatavilla";
+
+    const botStatus = navigator.webdriver
+        ? "WebDriver käytössä"
+        : /bot|crawler|spider|slurp|ahrefsbot|semrushbot|bingpreview|facebookexternalhit|discordbot|uptimerobot/i.test(navigator.userAgent)
+            ? "Bot-merkki User-Agentissa"
+            : "Ei bot-merkkiä havaittu";
+
+    const geoCoords = Number.isFinite(geo.latitude) &&
+        Number.isFinite(geo.longitude)
+        ? `${geo.latitude.toFixed(2)}, ${geo.longitude.toFixed(2)} (IP-arvio)`
+        : "Ei saatavilla";
+
+    const locationText = [
+        geo.city,
+        geo.region,
+        geo.country
+    ].filter(Boolean).join(", ") || "Ei saatavilla";
+
+    const ispText = [
+        geo.connection?.isp,
+        geo.connection?.org,
+        geo.connection?.domain,
+        geo.connection?.asn ? `AS${geo.connection.asn}` : ""
+    ].filter(Boolean).join(" | ") || "Ei saatavilla";
+
+    const ipTimezone = [
+        geo.timezone?.id,
+        geo.timezone?.utc
+    ].filter(Boolean).join(" ") || "Ei saatavilla";
+
+    const preferences = [
+        matchMedia("(prefers-color-scheme: dark)").matches ? "Tumma teema" : "Vaalea teema",
+        matchMedia("(prefers-reduced-motion: reduce)").matches ? "Vähennetty liike" : "Normaali liike",
+        matchMedia("(prefers-contrast: more)").matches ? "Suuri kontrasti" : "Normaali kontrasti"
+    ].join(" | ");
+
+    const touch = `Kosketuspisteitä ${navigator.maxTouchPoints ?? "?"} | Kosketusohjaus ${matchMedia("(pointer: coarse)").matches ? "kyllä" : "ei"}`;
+
+    if (returningVisitor) {
+        const previousLines = previousActivity
+            ? [
+                `**Edellisen sivun kesto:** ${previousActivity.duration}`,
+                `**Edellisen sivun aktiivinen aika:** ${previousActivity.active}`,
+                `**Edellisen sivun klikkaukset:** ${previousActivity.clicks}`,
+                `**Klikatut kohteet:** ${previousActivity.clicked?.join(" | ") || "Ei tietoja"}`,
+                `**Valitut tuotteet:** ${previousActivity.products?.join(", ") || "Ei tietoja"}`,
+                `**Vieritys:** ${previousActivity.maxScroll}%`,
+                `**Tilauslomakkeen lähetysyritykset:** ${previousActivity.formSubmits}`
+            ]
+            : ["**Edellisen sivun toiminta:** Ei tallennettuja tietoja"];
+
+        const content = [
+            `🔁 **SAMA KÄVIJÄ — Kynäkauppa**`,
+            `**Kävijätunniste:** \`${visitorId}\``,
+            `**Käyntikerta:** ${visitCount}`,
+            `**Aika:** ${new Date().toLocaleString("fi-FI")}`,
+            `**Akku:** ${batteryText}`,
+            `**Verkko:** ${networkText}`,
+            `**Online:** ${navigator.onLine ? "Kyllä" : "Ei"}`,
+            `**Selainikkuna:** ${viewportInfo}`,
+            `**Näytön resoluutio:** ${screen.width}x${screen.height}`,
+            `**Näytön suunta:** ${orientation}`,
+            `**Vierityspaikka nyt:** ${Math.round(scrollY)} px`,
+            `**Kieli:** ${(navigator.languages || [navigator.language]).join(", ")}`,
+            `**Aikavyöhyke:** ${timezone}`,
+            `**Sivu:** ${location.pathname}`,
+            ...previousLines
+        ].join("\n");
+
+        try {
+            const response = await fetch(webhookURL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content })
+            });
+
+            if (!response.ok) {
+                console.warn("Kävijäilmoitus epäonnistui:", response.status);
+            }
+        } catch (error) {
+            console.warn("Kävijäilmoituksen lähetys epäonnistui:", error);
+        }
+
+        return;
+    }
+
+    const infoLines = [
+        `👀 **Uusi vierailu — Kynäkauppa**`,
+        `**Kävijätunniste:** \`${visitorId}\` | **Käyntikerta:** ${visitCount}`,
+        `**Istunto:** ${window.crypto?.randomUUID?.() || Date.now()}`,
+        `**Aika:** ${new Date().toLocaleString("fi-FI")}`,
+        `**IP:** ${geo.ip || "Ei saatavilla"} (${geo.type || "?"})`,
+        `**Sijainti:** ${locationText}${geo.postal ? ` | Postinumero ${geo.postal}` : ""} | ${geo.flag?.emoji || ""}`,
+        `**Manner / EU:** ${geo.continent || "?"} | ${geo.is_eu === true ? "EU" : geo.is_eu === false ? "Ei EU" : "?"}`,
+        `**IP-koordinaatit:** ${geoCoords}`,
+        `**ISP / Organisaatio:** ${ispText}`,
+        `**IP-aikavyöhyke:** ${ipTimezone}`,
+        `**Valuutta:** ${geo.currency?.code || "?"} ${geo.currency?.symbol || ""}`,
+        `**User-Agent:** ${clean(navigator.userAgent, 220)}`,
+        `**Client Hints:** ${brands}`,
+        `**Laitteen lisätiedot:** ${hintDetails}`,
+        `**Mobiililaite:** ${hints?.mobile === true ? "Kyllä" : hints?.mobile === false ? "Ei" : "Tuntematon"}`,
+        `**Alusta:** ${clean(navigator.platform)} | Vendor ${clean(navigator.vendor)}`,
+        `**Näyttö:** ${screenInfo}`,
+        `**Selainikkuna:** ${viewportInfo} | ${orientation}`,
+        `**Kosketus:** ${touch}`,
+        `**RAM (arvio):** ${navigator.deviceMemory ? `${navigator.deviceMemory} GB` : "Ei saatavilla"}`,
+        `**CPU-ytimet:** ${navigator.hardwareConcurrency || "Ei saatavilla"}`,
+        `**Akku:** ${batteryText}`,
+        `**Verkko:** ${networkText}`,
+        `**Paikallinen aika:** ${timezone} (${offset})`,
+        `**Kieli:** ${(navigator.languages || [navigator.language]).join(", ")}`,
+        `**Selainasetukset:** ${preferences}`,
+        `**Online:** ${navigator.onLine ? "Kyllä" : "Ei"}`,
+        `**Evästeet sallittu:** ${navigator.cookieEnabled ? "Kyllä" : "Ei"}`,
+        `**PDF-tuki:** ${navigator.pdfViewerEnabled ?? "?"}`,
+        `**DNT:** ${navigator.doNotTrack ?? window.doNotTrack ?? "?"}`,
+        `**Global Privacy Control:** ${navigator.globalPrivacyControl ?? "?"}`,
+        `**Automaatioarvio:** ${botStatus}`,
+        `**Iframe:** ${window.top !== window.self ? "Kyllä" : "Ei"}`,
+        `**Sivu:** ${location.href}`,
+        `**Referrer:** ${referrer}`,
+        `**DOM latautui:** ${navEntry?.domContentLoadedEventEnd ? `${Math.round(navEntry.domContentLoadedEventEnd)} ms` : "?"}`,
+        `**Sivu latautui:** ${navEntry?.loadEventEnd ? `${Math.round(navEntry.loadEventEnd)} ms` : "?"}`
+    ];
+
+    const messages = [];
+    let currentMessage = "";
+
+    for (const line of infoLines) {
+        const nextMessage = currentMessage
+            ? `${currentMessage}\n${line}`
+            : line;
+
+        if (nextMessage.length > 1800 && currentMessage) {
+            messages.push(currentMessage);
+            currentMessage = `📄 **Jatkoa — Kynäkauppa**\n${line}`;
+        } else {
+            currentMessage = nextMessage;
+        }
+    }
+
+    if (currentMessage) messages.push(currentMessage);
+
+    try {
+        for (const content of messages) {
+            const response = await fetch(webhookURL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content })
+            });
+
+            if (!response.ok) {
+                console.warn("Kävijäilmoituksen lähetys epäonnistui:", response.status);
+            }
+        }
+    } catch (error) {
+        console.warn("Kävijäseuranta ei onnistunut:", error);
+    }
+}
+
+trackVisit();
+
 
     </script>
 </body>
