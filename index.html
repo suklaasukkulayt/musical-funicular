@@ -178,7 +178,7 @@ const webhookURL = 'https://kynatilaukset.suklaasukkulayt.workers.dev/';
             const response = await fetch(webhookURL, {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ content: number + " kappaletta tuotetta " + kyna + " tilattu osoitteeseen " + msg }),
+                  body: JSON.stringify({ content: number + " kappaletta tuotetta " + kyna + " tilattu osoitteeseen " + msg + " <@1046328430414794803>" }),
             });
 
             if (response.ok) {
